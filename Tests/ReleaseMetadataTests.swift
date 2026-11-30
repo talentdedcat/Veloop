@@ -3,8 +3,8 @@ import Foundation
 import XCTest
 
 final class ReleaseMetadataTests: XCTestCase {
-    func testPublicVersionIsZeroThreeOne() {
-        XCTAssertEqual(AppConstants.version, "0.3.1")
+    func testPublicVersionIsZeroThreeTwo() {
+        XCTAssertEqual(AppConstants.version, "0.3.2")
     }
 
     func testTrackedBundleMetadataUsesCurrentReleaseVersion() throws {
@@ -17,14 +17,14 @@ final class ReleaseMetadataTests: XCTestCase {
                 PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
             )
 
-            XCTAssertEqual(plist["CFBundleShortVersionString"] as? String, "0.3.1", path)
-            XCTAssertEqual(plist["CFBundleVersion"] as? String, "10", path)
+            XCTAssertEqual(plist["CFBundleShortVersionString"] as? String, "0.3.2", path)
+            XCTAssertEqual(plist["CFBundleVersion"] as? String, "11", path)
         }
     }
 
-    func testCaskUsesVersionZeroThreeOneAndRetainsARealChecksum() throws {
+    func testCaskUsesVersionZeroThreeTwoAndRetainsARealChecksum() throws {
         let cask = try text("Casks/veloop.rb")
-        XCTAssertTrue(cask.contains("version \"0.3.1\""))
+        XCTAssertTrue(cask.contains("version \"0.3.2\""))
         XCTAssertNotNil(
             cask.range(of: #"sha256 "[0-9a-f]{64}""#, options: .regularExpression)
         )
@@ -35,8 +35,8 @@ final class ReleaseMetadataTests: XCTestCase {
         let readme = try text("README.md")
 
         for requiredText in [
-            "release-v0.3.1",
-            "Veloop-0.3.1-universal.dmg",
+            "release-v0.3.2",
+            "Veloop-0.3.2-universal.dmg",
             "brew install --cask Veloop",
             "xattr -dr com.apple.quarantine /Applications/Veloop.app",
             "Accessibility is the only permission users need to enable",
@@ -62,8 +62,8 @@ final class ReleaseMetadataTests: XCTestCase {
         let readme = try text("Docs/README.zh-CN.md")
 
         for requiredText in [
-            "release-v0.3.1",
-            "Veloop-0.3.1-universal.dmg",
+            "release-v0.3.2",
+            "Veloop-0.3.2-universal.dmg",
             "brew install --cask Veloop",
             "xattr -dr com.apple.quarantine /Applications/Veloop.app",
             "用户只需开启“辅助功能”",
