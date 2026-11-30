@@ -45,4 +45,20 @@ final class FocusStackPlacementSessionTests: XCTestCase {
 
         XCTAssertNil(session.frame())
     }
+
+    func testPlacementClampsVerticallyWhenLowerAndUpperRightOverflowVisibleFrame() throws {
+        let screen = FocusStackScreenGeometry(
+            frame: NSRect(x: 0, y: 0, width: 1440, height: 220),
+            visibleFrame: NSRect(x: 0, y: 20, width: 1440, height: 180),
+            displayBounds: CGRect(x: 0, y: 0, width: 1440, height: 220)
+        )
+        let frame = try XCTUnwrap(FocusStackPlacementResolver.resolve(
+            panelSize: NSSize(width: 348, height: 148),
+            caretBoundsInCGCoordinates: CGRect(x: 400, y: 100, width: 1, height: 20),
+            screens: [screen]
+        ))
+
+        XCTAssertTrue(screen.visibleFrame.contains(frame))
+        XCTAssertEqual(frame.size, NSSize(width: 348, height: 148))
+    }
 }

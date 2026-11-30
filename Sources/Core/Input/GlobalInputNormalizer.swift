@@ -1,13 +1,21 @@
 import CoreGraphics
 
 enum GlobalInputNormalizer {
+    private static let commandShortcutModifiers: CGEventFlags = [
+        .maskCommand,
+        .maskShift,
+        .maskControl,
+        .maskAlternate,
+    ]
+
     static func normalize(
         type: CGEventType,
         keyCode: CGKeyCode,
         flags: CGEventFlags
     ) -> GlobalInputEvent {
         switch type {
-        case .keyDown where keyCode == AppConstants.vKeyCode && flags.contains(.maskCommand):
+        case .keyDown where keyCode == AppConstants.vKeyCode
+            && flags.intersection(commandShortcutModifiers) == .maskCommand:
             return .commandV
         case .keyUp where keyCode == AppConstants.vKeyCode:
             return .vKeyUp

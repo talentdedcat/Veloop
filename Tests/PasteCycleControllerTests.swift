@@ -117,6 +117,35 @@ final class PasteCycleControllerTests: XCTestCase {
         XCTAssertTrue(controller.handle(.navigationKeyUp))
     }
 
+    func testNavigationDuringPreparationIsReplayedWhenPreparationCompletes() throws {
+        let newest = UUID()
+        let older = UUID()
+        var finishPreparation: (([UUID]?) -> Void)?
+        var presentations: [PasteCyclePresentationEvent] = []
+        let controller = PasteCycleController(
+            historyIDs: { [] },
+            canCycle: { true },
+            prepareCycle: { finishPreparation = $0 },
+            present: { presentations.append($0) },
+            commit: { _ in }
+        )
+
+        XCTAssertTrue(controller.handle(.commandV))
+        XCTAssertTrue(controller.handle(.move(.older)))
+        try XCTUnwrap(finishPreparation)([newest, older])
+
+        XCTAssertEqual(presentations, [
+            .selected(PasteCycleSelection(
+                selectedID: older,
+                newerID: newest,
+                olderID: nil,
+                index: 1,
+                count: 2,
+                direction: .older
+            )),
+        ])
+    }
+
     func testPermissionLossBeforeKeyUpInterruptsCycleAndPassesEventThrough() {
         var permissionAvailable = true
         var presentations: [PasteCyclePresentationEvent] = []
@@ -153,5 +182,34 @@ final class PasteCycleControllerTests: XCTestCase {
 
         wait(for: [noCommit], timeout: 0.05)
         XCTAssertFalse(controller.isCycling)
+    }
+
+    func testNormalizerRequiresPureCommandVWithoutExtraModifiers() {
+        XCTAssertEqual(
+            GlobalInputNormalizer.normalize(
+                type: .keyDown,
+                keyCode: AppConstants.vKeyCode,
+                flags: .maskCommand
+            ),
+            .commandV
+        )
+        XCTAssertEqual(
+            GlobalInputNormalizer.normalize(
+                type: .keyDown,
+                keyCode: AppConstants.vKeyCode,
+                flags: [.maskCommand, .maskAlphaShift]
+            ),
+            .commandV
+        )
+        for extraModifier: CGEventFlags in [.maskShift, .maskAlternate, .maskControl] {
+            XCTAssertEqual(
+                GlobalInputNormalizer.normalize(
+                    type: .keyDown,
+                    keyCode: AppConstants.vKeyCode,
+                    flags: [.maskCommand, extraModifier]
+                ),
+                .other
+            )
+        }
     }
 }

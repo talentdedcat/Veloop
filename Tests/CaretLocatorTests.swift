@@ -364,6 +364,42 @@ final class CaretLocatorTests: XCTestCase {
         }
     }
 
+    func testStalePaletteRectangleOutsideFocusedElementIsRejectedWhenAccessibilityFails() {
+        let query = PaletteQueryStub(response: PaletteCaretResponse(
+            appKitRect: CGRect(x: 100, y: 100, width: 1, height: 16),
+            source: .paletteLineRectangle,
+            processIdentifier: 42
+        ))
+        let accessibility = AccessibilityQueryStub(
+            result: .failed(.missingSelection),
+            focusedElementFrame: CGRect(x: 600, y: 390, width: 300, height: 50)
+        )
+        let locator = CaretLocator(
+            query: query,
+            accessibilityQuery: accessibility,
+            targetProvider: {
+                CaretTarget(processIdentifier: 42, bundleIdentifier: "com.example.browser")
+            },
+            screensProvider: { [Self.screen] }
+        )
+
+        XCTAssertNil(locator.currentCaretLocation())
+        XCTAssertEqual(
+            locator.diagnosticReport().status,
+            "stale-palette-accessibility-no-selection"
+        )
+    }
+
+    func testGeometryAcceptsProportionalBlockCaret() {
+        XCTAssertEqual(
+            PaletteCaretGeometry.cgCaretRect(
+                fromAppKit: CGRect(x: 240, y: 300, width: 24, height: 28),
+                screens: [Self.screen]
+            ),
+            CGRect(x: 240, y: 572, width: 24, height: 28)
+        )
+    }
+
     private static let screen = PaletteScreenGeometry(
         appKitFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
         cgDisplayBounds: CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -386,14 +422,29 @@ private final class PaletteQueryStub: PaletteCaretQuerying {
 
 private final class AccessibilityQueryStub: AccessibilityCaretQuerying {
     var result: AccessibilityCaretQueryResult
+    var focusedElementFrame: CGRect?
     private(set) var requests: [CaretTarget] = []
 
-    init(result: AccessibilityCaretQueryResult) {
+    init(result: AccessibilityCaretQueryResult, focusedElementFrame: CGRect? = nil) {
         self.result = result
+        self.focusedElementFrame = focusedElementFrame
     }
 
     func query(target: CaretTarget) -> AccessibilityCaretQueryResult {
         requests.append(target)
         return result
+    }
+
+    func queryWithFocusedFrame(
+        target: CaretTarget
+    ) -> (result: AccessibilityCaretQueryResult, focusedElementFrame: CGRect?) {
+        let result = query(target: target)
+        if let focusedElementFrame {
+            return (result, focusedElementFrame)
+        }
+        if case let .located(_, _, frame) = result {
+            return (result, frame)
+        }
+        return (result, nil)
     }
 }

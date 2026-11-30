@@ -15,6 +15,7 @@ public final class VeloopAgentRuntime {
     private var permissionRecoveryMonitor: PermissionRecoveryMonitor!
     private let stateLock = NSLock()
     private var activeServer: AgentServer?
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var configuration: Configuration
     private var enabled: Bool
     private var started = false
@@ -62,7 +63,12 @@ public final class VeloopAgentRuntime {
         let injector = PasteEventInjector()
         let previewPreference = PreviewContentPreference(value: configuration.showContentPreviews)
         let languageStore = AppLanguageStore()
-        let caretLocator = CaretLocator.shared
+        var recoverPaletteSelection: (() -> Void)?
+        let caretLocator = CaretLocator(
+            query: PaletteCaretClient(onPortUnavailable: {
+                recoverPaletteSelection?()
+            })
+        )
         let placementResolver = FocusStackPlacementResolver(caretBounds: {
             caretLocator.currentCaretLocation()?.globalRect
         })
@@ -125,6 +131,10 @@ public final class VeloopAgentRuntime {
                 self?.isEnabled == true
             },
             prepareCycle: { [weak permissions] completion in
+                if Thread.isMainThread {
+                    caretLocator.captureMainThreadContext()
+                    placementResolver.captureMainThreadScreens()
+                }
                 let preparePlacement = placementSession.makePreparation()
                 cyclePreparationQueue.async {
                     guard permissions?.status().canCycle == true,
@@ -195,6 +205,11 @@ public final class VeloopAgentRuntime {
             self.inputSubsystem.listenerStoppedUnexpectedly()
             self.permissionRecoveryMonitor.start()
         }
+        recoverPaletteSelection = { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                self?.ensurePaletteSelectedIfRunning()
+            }
+        }
     }
 
     public func start() throws {
@@ -211,6 +226,7 @@ public final class VeloopAgentRuntime {
         monitor.start()
         monitor.setEnabled(isEnabled)
         synchronizeInputSubsystem()
+        installWorkspaceLifecycleObservers()
         started = true
         AppLogger.lifecycle("started")
     }
@@ -220,6 +236,7 @@ public final class VeloopAgentRuntime {
         guard started else {
             return
         }
+        removeWorkspaceLifecycleObservers()
         inputSubsystem.stop()
         permissionRecoveryMonitor.stop()
         monitor.stop()
@@ -483,6 +500,47 @@ public final class VeloopAgentRuntime {
             permissionRecoveryMonitor.start()
         } else {
             permissionRecoveryMonitor.stop()
+        }
+    }
+
+    private func installWorkspaceLifecycleObservers() {
+        precondition(Thread.isMainThread)
+        removeWorkspaceLifecycleObservers()
+        let center = NSWorkspace.shared.notificationCenter
+        let names: [NSNotification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification,
+        ]
+        workspaceObservers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.ensurePaletteSelectedIfRunning()
+            }
+        }
+    }
+
+    private func removeWorkspaceLifecycleObservers() {
+        precondition(Thread.isMainThread)
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            center.removeObserver(observer)
+        }
+        workspaceObservers.removeAll()
+    }
+
+    private func ensurePaletteSelectedIfRunning() {
+        precondition(Thread.isMainThread)
+        guard isEnabled,
+              permissions.status().canCycle,
+              !PaletteInputSourceActivator.status().selected else {
+            return
+        }
+        _ = PaletteInputSourceActivator.activate()
+    }
+
+    deinit {
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            center.removeObserver(observer)
         }
     }
 }

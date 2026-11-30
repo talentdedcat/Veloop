@@ -22,6 +22,7 @@ final class PasteCycleController {
     private let commit: (UUID) -> Void
     private var state = PasteCycleState()
     private var preparationID: UUID?
+    private var pendingMoves: [PasteCycleDirection] = []
 
     init(
         historyIDs: @escaping () -> [UUID],
@@ -61,6 +62,7 @@ final class PasteCycleController {
             shouldFallbackPaste = preparationID != nil
             presentationEvent = .interrupted
             preparationID = nil
+            pendingMoves.removeAll()
             state.resetForInterruption()
             shouldSuppress = false
         } else {
@@ -83,6 +85,7 @@ final class PasteCycleController {
                 if let prepareCycle {
                     let id = UUID()
                     preparationID = id
+                    pendingMoves.removeAll()
                     preparation = (id, prepareCycle)
                     shouldSuppress = true
                     break
@@ -102,6 +105,7 @@ final class PasteCycleController {
             }
         case let .move(direction):
             if preparationID != nil {
+                pendingMoves.append(direction)
                 shouldSuppress = true
                 break
             }
@@ -122,6 +126,7 @@ final class PasteCycleController {
         case .commandReleased:
             if preparationID != nil {
                 preparationID = nil
+                pendingMoves.removeAll()
                 state.resetForInterruption()
                 presentationEvent = .interrupted
                 shouldFallbackPaste = true
@@ -137,6 +142,7 @@ final class PasteCycleController {
         case .escape:
             if preparationID != nil {
                 preparationID = nil
+                pendingMoves.removeAll()
                 state.resetForInterruption()
                 presentationEvent = .cancelled
                 shouldSuppress = true
@@ -176,6 +182,7 @@ final class PasteCycleController {
         lock.lock()
         let wasActive = state.phase == .cycling || preparationID != nil
         preparationID = nil
+        pendingMoves.removeAll()
         state.resetForInterruption()
         lock.unlock()
         if wasActive {
@@ -192,12 +199,20 @@ final class PasteCycleController {
             lock.unlock()
             return
         }
+        let queuedMoves = pendingMoves
         preparationID = nil
+        pendingMoves.removeAll()
         if let historyIDs, !historyIDs.isEmpty, canContinueCycle() {
             let action = state.handle(.commandV, historyIDs: historyIDs)
-            if action == .suppress,
-               let selection = state.selection(direction: .older) {
-                presentationEvent = .selected(selection)
+            if action == .suppress {
+                var lastDirection: PasteCycleDirection = .older
+                for direction in queuedMoves {
+                    _ = state.handle(.move(direction), historyIDs: [])
+                    lastDirection = direction
+                }
+                if let selection = state.selection(direction: lastDirection) {
+                    presentationEvent = .selected(selection)
+                }
             }
         } else {
             state.resetForInterruption()

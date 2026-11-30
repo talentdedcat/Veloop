@@ -69,7 +69,9 @@ enum FocusedAccessibilityReadResult {
     case element(
         processIdentifier: pid_t,
         role: String? = nil,
+        isEditable: Bool? = nil,
         valueIsEmpty: Bool? = nil,
+        isValueEmpty: (() -> Bool?)? = nil,
         frame: CGRect? = nil,
         textMarkerBounds: CGRect?,
         selectedRange: CFRange?,
@@ -84,19 +86,24 @@ struct PaletteScreenGeometry: Equatable, Sendable {
 }
 
 enum GlobalCaretGeometry {
-    private static let maximumCaretWidth: CGFloat = 8
+    private static let minimumCaretWidthCap: CGFloat = 8
+    private static let maximumCaretWidthCap: CGFloat = 32
     private static let minimumCaretHeight: CGFloat = 4
     private static let maximumCaretHeight: CGFloat = 160
+
+    static func maximumCaretWidth(forHeight height: CGFloat) -> CGFloat {
+        min(maximumCaretWidthCap, max(minimumCaretWidthCap, height))
+    }
 
     static func validated(_ rect: CGRect, displayBounds: [CGRect]) -> CGRect? {
         guard rect.origin.x.isFinite,
               rect.origin.y.isFinite,
               rect.size.width.isFinite,
               rect.size.height.isFinite,
-              rect.width >= 0,
-              rect.width <= maximumCaretWidth,
               rect.height >= minimumCaretHeight,
-              rect.height <= maximumCaretHeight else {
+              rect.height <= maximumCaretHeight,
+              rect.width >= 0,
+              rect.width <= maximumCaretWidth(forHeight: rect.height) else {
             return nil
         }
         let normalized = CGRect(
@@ -115,7 +122,6 @@ enum GlobalCaretGeometry {
 }
 
 enum PaletteCaretGeometry {
-    private static let maximumCaretWidth: CGFloat = 8
     private static let minimumCaretHeight: CGFloat = 4
     private static let maximumCaretHeight: CGFloat = 160
 
@@ -127,10 +133,10 @@ enum PaletteCaretGeometry {
               rect.origin.y.isFinite,
               rect.size.width.isFinite,
               rect.size.height.isFinite,
-              rect.width >= 0,
-              rect.width <= maximumCaretWidth,
               rect.height >= minimumCaretHeight,
-              rect.height <= maximumCaretHeight else {
+              rect.height <= maximumCaretHeight,
+              rect.width >= 0,
+              rect.width <= GlobalCaretGeometry.maximumCaretWidth(forHeight: rect.height) else {
             return nil
         }
 

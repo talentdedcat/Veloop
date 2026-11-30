@@ -82,25 +82,45 @@ final class FocusStackPlacementSession {
 final class FocusStackPlacementResolver {
     private static let spacing: CGFloat = 12
     private let caretBounds: () -> CGRect?
+    private let screensLock = NSLock()
+    private var primedScreens: [FocusStackScreenGeometry]?
 
     init(caretBounds: @escaping () -> CGRect?) {
         self.caretBounds = caretBounds
     }
 
+    func captureMainThreadScreens() {
+        precondition(Thread.isMainThread)
+        let snapshot = Self.currentScreens()
+        screensLock.lock()
+        primedScreens = snapshot
+        screensLock.unlock()
+    }
+
     func frame(panelSize: NSSize) -> NSRect? {
-        Self.resolve(
+        screensLock.lock()
+        let captured = primedScreens
+        primedScreens = nil
+        screensLock.unlock()
+
+        let screens = captured ?? Self.currentScreens()
+        return Self.resolve(
             panelSize: panelSize,
             caretBoundsInCGCoordinates: caretBounds(),
-            screens: NSScreen.screens.map { screen in
-                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-                let displayBounds = number.map { CGDisplayBounds(CGDirectDisplayID($0.uint32Value)) }
-                return FocusStackScreenGeometry(
-                    frame: screen.frame,
-                    visibleFrame: screen.visibleFrame,
-                    displayBounds: displayBounds
-                )
-            }
+            screens: screens
         )
+    }
+
+    private static func currentScreens() -> [FocusStackScreenGeometry] {
+        NSScreen.screens.map { screen in
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            let displayBounds = number.map { CGDisplayBounds(CGDirectDisplayID($0.uint32Value)) }
+            return FocusStackScreenGeometry(
+                frame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                displayBounds: displayBounds
+            )
+        }
     }
 
     static func resolve(
@@ -148,7 +168,19 @@ final class FocusStackPlacementResolver {
             width: panelSize.width,
             height: panelSize.height
         )
-        return screen.visibleFrame.contains(upperRight) ? upperRight : nil
+        if screen.visibleFrame.contains(upperRight) {
+            return upperRight
+        }
+        let clampedY = round(min(
+            max(lowerRight.minY, screen.visibleFrame.minY),
+            screen.visibleFrame.maxY - panelSize.height
+        ))
+        return NSRect(
+            x: x,
+            y: clampedY,
+            width: panelSize.width,
+            height: panelSize.height
+        )
     }
 
 }

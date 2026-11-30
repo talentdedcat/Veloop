@@ -12,15 +12,24 @@ final class PaletteCaretClient: PaletteCaretQuerying {
 
     private let sendTimeout: CFTimeInterval
     private let receiveTimeout: CFTimeInterval
+    private let onPortUnavailable: (() -> Void)?
 
-    init(sendTimeout: CFTimeInterval = 0.01, receiveTimeout: CFTimeInterval = 0.04) {
+    init(
+        sendTimeout: CFTimeInterval = 0.02,
+        receiveTimeout: CFTimeInterval = 0.08,
+        onPortUnavailable: (() -> Void)? = nil
+    ) {
         self.sendTimeout = sendTimeout
         self.receiveTimeout = receiveTimeout
+        self.onPortUnavailable = onPortUnavailable
     }
 
     func query(target: CaretTarget) -> PaletteCaretResponse? {
-        guard let port = CFMessagePortCreateRemote(nil, Self.portName as CFString),
-              let request = try? PropertyListSerialization.data(
+        guard let port = CFMessagePortCreateRemote(nil, Self.portName as CFString) else {
+            onPortUnavailable?()
+            return nil
+        }
+        guard let request = try? PropertyListSerialization.data(
                 fromPropertyList: [
                     "bundleIdentifier": target.bundleIdentifier,
                     "processIdentifier": Int(target.processIdentifier),
@@ -83,6 +92,8 @@ final class CaretLocator {
     private let targetProvider: () -> CaretTarget?
     private let screensProvider: () -> [PaletteScreenGeometry]
     private let diagnosticState = CaretDiagnosticState()
+    private let contextLock = NSLock()
+    private var primedContext: (target: CaretTarget?, screens: [PaletteScreenGeometry])?
 
     init(
         query: PaletteCaretQuerying = PaletteCaretClient(),
@@ -117,34 +128,55 @@ final class CaretLocator {
         self.screensProvider = screensProvider
     }
 
+    func captureMainThreadContext() {
+        precondition(Thread.isMainThread)
+        let snapshot = (target: targetProvider(), screens: screensProvider())
+        contextLock.lock()
+        primedContext = snapshot
+        contextLock.unlock()
+    }
+
     func currentCaretLocation() -> CaretLocation? {
-        guard let target = targetProvider() else {
+        contextLock.lock()
+        let captured = primedContext
+        primedContext = nil
+        contextLock.unlock()
+
+        let resolvedTarget = captured != nil ? captured?.target : targetProvider()
+        guard let target = resolvedTarget else {
             diagnosticState.record(status: "no-frontmost-target", processIdentifier: nil, location: nil)
             return nil
         }
-        let screens = screensProvider()
+        let screens = captured?.screens ?? screensProvider()
         let paletteResponse = query.query(target: target)
-        let accessibilityResult = accessibilityQuery.query(target: target)
+        let (accessibilityResult, accessibilityFocusedFrame) = accessibilityQuery.queryWithFocusedFrame(
+            target: target
+        )
         if let response = paletteResponse,
            response.processIdentifier == target.processIdentifier,
            let globalRect = PaletteCaretGeometry.cgCaretRect(
             fromAppKit: response.appKitRect,
             screens: screens
            ) {
-            if case let .located(
-                accessibilityBounds,
-                accessibilitySource,
-                focusedElementFrame
-            ) = accessibilityResult,
-            let focusedElementFrame,
-            !Self.isInsideFocusedElement(globalRect, frame: focusedElementFrame) {
-                return publishAccessibilityLocation(
-                    bounds: accessibilityBounds,
-                    source: accessibilitySource,
-                    target: target,
-                    screens: screens,
-                    status: "located-accessibility-stale-palette"
-                )
+            if let focusedElementFrame = accessibilityFocusedFrame,
+               !Self.isInsideFocusedElement(globalRect, frame: focusedElementFrame) {
+                switch accessibilityResult {
+                case let .located(accessibilityBounds, accessibilitySource, _):
+                    return publishAccessibilityLocation(
+                        bounds: accessibilityBounds,
+                        source: accessibilitySource,
+                        target: target,
+                        screens: screens,
+                        status: "located-accessibility-stale-palette"
+                    )
+                case let .failed(failure):
+                    diagnosticState.record(
+                        status: "stale-palette-\(failure.rawValue)",
+                        processIdentifier: target.processIdentifier,
+                        location: nil
+                    )
+                    return nil
+                }
             }
             return publishLocation(
                 globalRect: globalRect,

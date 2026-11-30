@@ -221,12 +221,13 @@ static NSArray<VeloopPaletteController *> *VeloopActiveControllersForBundle(
 }
 
 static BOOL VeloopIsCaretRect(NSRect rect) {
+    CGFloat maxWidth = fmin(32.0, fmax(8.0, rect.size.height));
     return isfinite(rect.origin.x)
         && isfinite(rect.origin.y)
         && isfinite(rect.size.width)
         && isfinite(rect.size.height)
         && rect.size.width >= 0
-        && rect.size.width <= 8
+        && rect.size.width <= maxWidth
         && rect.size.height >= 4
         && rect.size.height <= 160;
 }
@@ -297,10 +298,7 @@ static NSDictionary *VeloopResponse(
     @try {
         selection = [client selectedRange];
     } @catch (__unused NSException *exception) {
-        return nil;
-    }
-    if (selection.location == NSNotFound || selection.length != 0) {
-        return nil;
+        selection = NSMakeRange(NSNotFound, 0);
     }
 
     @try {
@@ -317,20 +315,22 @@ static NSDictionary *VeloopResponse(
     } @catch (__unused NSException *exception) {
     }
 
-    @try {
-        NSRange actualRange = NSMakeRange(NSNotFound, 0);
-        NSRect rangeRect = [client
-            firstRectForCharacterRange:NSMakeRange(selection.location, 0)
-            actualRange:&actualRange];
-        if (VeloopIsCaretRect(rangeRect)) {
-            return VeloopResponse(
-                clientBundle,
-                requestedProcessIdentifier,
-                rangeRect,
-                @"paletteRangeRectangle"
-            );
+    if (selection.location != NSNotFound) {
+        @try {
+            NSRange actualRange = NSMakeRange(NSNotFound, 0);
+            NSRect rangeRect = [client
+                firstRectForCharacterRange:NSMakeRange(selection.location, 0)
+                actualRange:&actualRange];
+            if (VeloopIsCaretRect(rangeRect)) {
+                return VeloopResponse(
+                    clientBundle,
+                    requestedProcessIdentifier,
+                    rangeRect,
+                    @"paletteRangeRectangle"
+                );
+            }
+        } @catch (__unused NSException *exception) {
         }
-    } @catch (__unused NSException *exception) {
     }
     return nil;
 }

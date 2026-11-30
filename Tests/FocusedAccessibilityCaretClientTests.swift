@@ -376,6 +376,125 @@ final class FocusedAccessibilityCaretClientTests: XCTestCase {
         XCTAssertEqual(client.query(target: Self.target), .failed(.missingBounds))
     }
 
+    func testEditableTextControlWithNonCollapsedSelectionLocatesCollapsedStartCaret() {
+        var requestedRanges: [CFRange] = []
+        let frame = CGRect(x: 100, y: 100, width: 400, height: 60)
+        let caret = CGRect(x: 140, y: 118, width: 1, height: 18)
+        let client = FocusedAccessibilityCaretClient(
+            isTrusted: { true },
+            readFocusedElement: { _ in
+                .element(
+                    processIdentifier: 42,
+                    role: "AXTextArea",
+                    isEditable: true,
+                    frame: frame,
+                    textMarkerBounds: nil,
+                    selectedRange: CFRange(location: 5, length: 10),
+                    boundsForRange: { range in
+                        requestedRanges.append(range)
+                        return range.length == 0 ? caret : nil
+                    }
+                )
+            }
+        )
+
+        XCTAssertEqual(
+            client.query(target: Self.target),
+            .located(caret, focusedElementFrame: frame)
+        )
+        XCTAssertEqual(requestedRanges.count, 1)
+        XCTAssertEqual(requestedRanges.first?.location, 5)
+        XCTAssertEqual(requestedRanges.first?.length, 0)
+    }
+
+    func testEditableTextControlWithNonCollapsedSelectionFallsBackToSelectionLeadingEdge() {
+        let frame = CGRect(x: 100, y: 100, width: 400, height: 60)
+        let selectionBounds = CGRect(x: 150, y: 118, width: 120, height: 18)
+        let client = FocusedAccessibilityCaretClient(
+            isTrusted: { true },
+            readFocusedElement: { _ in
+                .element(
+                    processIdentifier: 42,
+                    role: "AXTextField",
+                    isEditable: true,
+                    frame: frame,
+                    textMarkerBounds: nil,
+                    selectedRange: CFRange(location: 2, length: 8),
+                    boundsForRange: { range in
+                        range.length == 0 ? nil : selectionBounds
+                    }
+                )
+            }
+        )
+
+        XCTAssertEqual(
+            client.query(target: Self.target),
+            .located(CGRect(x: 150, y: 118, width: 1, height: 18), focusedElementFrame: frame)
+        )
+    }
+
+    func testLazyValueIsEmptyIsNotEvaluatedWhenBoundsSucceed() {
+        var valueReads = 0
+        let caret = CGRect(x: 420, y: 180, width: 1, height: 18)
+        let client = FocusedAccessibilityCaretClient(
+            isTrusted: { true },
+            readFocusedElement: { _ in
+                .element(
+                    processIdentifier: 42,
+                    role: "AXTextArea",
+                    isValueEmpty: {
+                        valueReads += 1
+                        return false
+                    },
+                    textMarkerBounds: caret,
+                    selectedRange: CFRange(location: 0, length: 0),
+                    boundsForRange: { _ in nil }
+                )
+            }
+        )
+
+        XCTAssertEqual(client.query(target: Self.target), .located(caret))
+        XCTAssertEqual(valueReads, 0)
+    }
+
+    func testEmptySearchFieldFallsBackToCaretInsideFocusedFrame() throws {
+        let frame = CGRect(x: 200, y: 200, width: 320, height: 36)
+        let client = FocusedAccessibilityCaretClient(
+            isTrusted: { true },
+            readFocusedElement: { _ in
+                .element(
+                    processIdentifier: 42,
+                    role: "AXSearchField",
+                    isValueEmpty: { true },
+                    frame: frame,
+                    textMarkerBounds: nil,
+                    selectedRange: CFRange(location: 0, length: 0),
+                    boundsForRange: { _ in nil }
+                )
+            }
+        )
+
+        let bounds = try locatedBounds(client.query(target: Self.target))
+        XCTAssertTrue(frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)))
+    }
+
+    func testBlockCaretWidthIsAccepted() {
+        let blockCaret = CGRect(x: 320, y: 240, width: 12, height: 18)
+        let client = FocusedAccessibilityCaretClient(
+            isTrusted: { true },
+            readFocusedElement: { _ in
+                .element(
+                    processIdentifier: 42,
+                    textMarkerBounds: blockCaret,
+                    selectedRange: CFRange(location: 0, length: 0),
+                    boundsForRange: { _ in nil }
+                )
+            }
+        )
+
+        XCTAssertEqual(client.query(target: Self.target), .located(blockCaret))
+    }
+
     private func locatedBounds(
         _ result: AccessibilityCaretQueryResult,
         file: StaticString = #filePath,
