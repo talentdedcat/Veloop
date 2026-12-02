@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 cask "veloop" do
-  version "0.3.2"
-  sha256 "21e751ba5d79bedd41b7701e1c1fd026c74d027886db70df1a40e08d27073da1"
+  version "0.3.3"
+  sha256 "e79bc6e213beb69562a941bae6cb043172cc52f7b17451344826ce180596b46f"
 
   url "https://github.com/talentdedcat/Veloop/releases/download/v#{version}/Veloop-#{version}-universal.dmg"
   name "Veloop"

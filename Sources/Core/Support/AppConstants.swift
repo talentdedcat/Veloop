@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 public enum AppConstants {
-    public static let version = "0.3.2"
+    public static let version = "0.3.3"
     static let bundleIdentifier = "com.veloop.app"
     static let agentLaunchAgentLabel = "com.veloop.service"
     static let uninstallWatcherLabel = "com.veloop.uninstall-watcher"

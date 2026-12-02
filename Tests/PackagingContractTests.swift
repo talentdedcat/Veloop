@@ -130,8 +130,8 @@ final class PackagingContractTests: XCTestCase {
         XCTAssertTrue(verifier.contains("Contents/Resources/veloopctl"))
         XCTAssertTrue(verifier.contains("com.veloop.app"))
         XCTAssertTrue(verifier.contains("com.talentdedcat.veloop.palette"))
-        XCTAssertTrue(verifier.contains("CFBundleShortVersionString") && verifier.contains("0.3.2"))
-        XCTAssertTrue(verifier.contains("CFBundleVersion") && verifier.contains("\"11\""))
+        XCTAssertTrue(verifier.contains("CFBundleShortVersionString") && verifier.contains("0.3.3"))
+        XCTAssertTrue(verifier.contains("CFBundleVersion") && verifier.contains("\"12\""))
         XCTAssertTrue(verifier.contains("x86_64") && verifier.contains("arm64"))
         XCTAssertTrue(verifier.contains("codesign --verify --deep --strict"))
         XCTAssertTrue(verifier.contains("Veloop Agent.app"))
@@ -228,8 +228,8 @@ final class PackagingContractTests: XCTestCase {
             let plist = try XCTUnwrap(
                 PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
             )
-            XCTAssertEqual(plist["CFBundleShortVersionString"] as? String, "0.3.2")
-            XCTAssertEqual(plist["CFBundleVersion"] as? String, "11")
+            XCTAssertEqual(plist["CFBundleShortVersionString"] as? String, "0.3.3")
+            XCTAssertEqual(plist["CFBundleVersion"] as? String, "12")
         }
     }
 
