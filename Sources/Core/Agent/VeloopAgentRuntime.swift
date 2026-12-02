@@ -10,6 +10,7 @@ public final class VeloopAgentRuntime {
     private let monitor: PasteboardMonitor
     private let processLock: ProcessLock
     private let previewPreference: PreviewContentPreference
+    private let livePasteboardBinding = LivePasteboardBinding()
     private let caretLocator: CaretLocator
     private var inputSubsystem: InputSubsystemCoordinator!
     private var permissionRecoveryMonitor: PermissionRecoveryMonitor!
@@ -110,11 +111,15 @@ public final class VeloopAgentRuntime {
         self.configuration = configuration
         self.enabled = configuration.startEnabled
         self.processLock = ProcessLock(url: paths.processLock)
+        let livePasteboardBinding = self.livePasteboardBinding
         self.monitor = PasteboardMonitor(
             capturer: capturer,
             historyStore: historyStore,
             transaction: transaction,
-            pollIntervalMilliseconds: configuration.pollIntervalMilliseconds
+            pollIntervalMilliseconds: configuration.pollIntervalMilliseconds,
+            onLiveSnapshotRecorded: { snapshotID, changeCount in
+                livePasteboardBinding.record(snapshotID: snapshotID, changeCount: changeCount)
+            }
         )
         let postPaste = { injector.postPaste() }
         let cyclePreparationQueue = DispatchQueue(
@@ -160,12 +165,25 @@ public final class VeloopAgentRuntime {
                     _ = postPaste()
                     return
                 }
-                do {
-                    _ = try restorer.restore(snapshot, to: .general)
-                } catch {
-                    AppLogger.failure(category: "restore", error: error)
-                    _ = postPaste()
-                    return
+                let shouldSkipRestore = livePasteboardBinding.matches(
+                    snapshotID: snapshotID,
+                    changeCount: NSPasteboard.general.changeCount
+                ) && !Self.livePasteboardNeedsIconCleanup(
+                    pasteboard: .general,
+                    snapshot: snapshot
+                )
+                if !shouldSkipRestore {
+                    do {
+                        let receipt = try restorer.restore(snapshot, to: .general)
+                        livePasteboardBinding.record(
+                            snapshotID: snapshotID,
+                            changeCount: receipt.changeCount
+                        )
+                    } catch {
+                        AppLogger.failure(category: "restore", error: error)
+                        _ = postPaste()
+                        return
+                    }
                 }
                 guard postPaste() else { return }
                 do {
@@ -268,6 +286,7 @@ public final class VeloopAgentRuntime {
         case "clear":
             do {
                 try historyStore.clear()
+                livePasteboardBinding.clear()
                 return .success("cleared")
             } catch {
                 return .failure("clear failed")
@@ -527,6 +546,36 @@ public final class VeloopAgentRuntime {
         workspaceObservers.removeAll()
     }
 
+    private static func livePasteboardNeedsIconCleanup(
+        pasteboard: NSPasteboard,
+        snapshot: PasteboardSnapshot
+    ) -> Bool {
+        let allFileSnapshots = snapshot.items.flatMap(\.fileSnapshots)
+        guard !allFileSnapshots.isEmpty,
+              allFileSnapshots.allSatisfy({ $0.status == .copied }) else {
+            return false
+        }
+        let liveItems = pasteboard.pasteboardItems ?? []
+        return liveItems.contains { item in
+            let types = item.types.map(\.rawValue)
+            let fileURLs = types
+                .filter(PasteboardFileRepresentationFilter.isFileURLType)
+                .compactMap { item.data(forType: NSPasteboard.PasteboardType($0)) }
+                .compactMap(PasteboardFileRepresentationFilter.materializedFileURL(from:))
+            let hasFileURL = !fileURLs.isEmpty
+            let allNonImage = hasFileURL && fileURLs.allSatisfy {
+                PasteboardFileRepresentationFilter.isNonImageFile(url: $0)
+            }
+            return types.contains { typeIdentifier in
+                PasteboardFileRepresentationFilter.shouldOmitIconRepresentation(
+                    typeIdentifier: typeIdentifier,
+                    itemHasFileURL: hasFileURL,
+                    allFileURLsAreNonImage: allNonImage
+                )
+            }
+        }
+    }
+
     private func ensurePaletteSelectedIfRunning() {
         precondition(Thread.isMainThread)
         guard isEnabled,
@@ -542,6 +591,30 @@ public final class VeloopAgentRuntime {
         for observer in workspaceObservers {
             center.removeObserver(observer)
         }
+    }
+}
+
+private final class LivePasteboardBinding {
+    private let lock = NSLock()
+    private var current: (snapshotID: UUID, changeCount: Int)?
+
+    func record(snapshotID: UUID, changeCount: Int) {
+        lock.lock()
+        current = (snapshotID, changeCount)
+        lock.unlock()
+    }
+
+    func matches(snapshotID: UUID, changeCount: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current else { return false }
+        return current.snapshotID == snapshotID && current.changeCount == changeCount
+    }
+
+    func clear() {
+        lock.lock()
+        current = nil
+        lock.unlock()
     }
 }
 

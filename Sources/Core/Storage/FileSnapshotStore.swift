@@ -129,7 +129,7 @@ final class FileSnapshotStore {
         defer { lock.unlock() }
         let directory = rootURL.appendingPathComponent(snapshotID.uuidString, isDirectory: true)
         if fileManager.fileExists(atPath: directory.path) {
-            try fileManager.removeItem(at: directory)
+            try removeOwnedTree(at: directory)
         }
     }
 
@@ -146,7 +146,43 @@ final class FileSnapshotStore {
                   !referencedIDs.contains(snapshotID) else {
                 continue
             }
-            try fileManager.removeItem(at: child)
+            try removeOwnedTree(at: child)
+        }
+    }
+
+    private func removeOwnedTree(at directory: URL) throws {
+        let rootPath = rootURL.standardizedFileURL.path + "/"
+        let target = directory.standardizedFileURL
+        guard target.path.hasPrefix(rootPath) else { return }
+        do {
+            try fileManager.removeItem(at: target)
+        } catch {
+            makeDirectoriesWritable(under: target)
+            try fileManager.removeItem(at: target)
+        }
+    }
+
+    private func makeDirectoriesWritable(under directory: URL) {
+        let makeWritable: (URL) -> Void = { url in
+            guard let attrs = try? self.fileManager.attributesOfItem(atPath: url.path),
+                  let posix = (attrs[.posixPermissions] as? NSNumber)?.uint16Value,
+                  (posix & 0o200) == 0 else {
+                return
+            }
+            try? self.fileManager.setAttributes([.posixPermissions: posix | 0o700], ofItemAtPath: url.path)
+        }
+        makeWritable(directory)
+        guard let enumerator = fileManager.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        ) else {
+            return
+        }
+        for case let entry as URL in enumerator {
+            let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink != true, values?.isDirectory == true {
+                makeWritable(entry)
+            }
         }
     }
 

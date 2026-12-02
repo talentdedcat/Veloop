@@ -95,9 +95,35 @@ final class PasteboardCapturer: PasteboardCapturing {
             var representations: [PasteboardRepresentation] = []
             var fileSnapshots: [FileSnapshotReference] = []
             var copiedURLs: Set<String> = []
+            var prefetchedFileURLData: [String: Data] = [:]
+            var resolvedFileURLs: [URL] = []
+
+            for typeIdentifier in item.typeIdentifiers
+            where PasteboardFileRepresentationFilter.isFileURLType(typeIdentifier) {
+                if let data = item.data(forTypeIdentifier: typeIdentifier) {
+                    prefetchedFileURLData[typeIdentifier] = data
+                    if let fileURL = PasteboardFileRepresentationFilter.materializedFileURL(from: data) {
+                        resolvedFileURLs.append(fileURL)
+                    }
+                }
+            }
+
+            let itemHasFileURL = !resolvedFileURLs.isEmpty
+            let allFileURLsAreNonImage = itemHasFileURL && resolvedFileURLs.allSatisfy {
+                PasteboardFileRepresentationFilter.isNonImageFile(url: $0)
+            }
 
             for typeIdentifier in item.typeIdentifiers {
-                guard let data = item.data(forTypeIdentifier: typeIdentifier) else {
+                if PasteboardFileRepresentationFilter.shouldOmitRepresentation(
+                    typeIdentifier: typeIdentifier,
+                    itemHasFileURL: itemHasFileURL,
+                    allFileURLsAreNonImage: allFileURLsAreNonImage
+                ) {
+                    continue
+                }
+                let data = prefetchedFileURLData[typeIdentifier]
+                    ?? item.data(forTypeIdentifier: typeIdentifier)
+                guard let data else {
                     representations.append(PasteboardRepresentation(
                         typeIdentifier: typeIdentifier,
                         blobHash: nil,
@@ -123,8 +149,8 @@ final class PasteboardCapturer: PasteboardCapturing {
                     errorIdentifier: nil
                 ))
 
-                guard isFileURLType(typeIdentifier),
-                      let fileURL = materializedFileURL(from: data),
+                guard PasteboardFileRepresentationFilter.isFileURLType(typeIdentifier),
+                      let fileURL = PasteboardFileRepresentationFilter.materializedFileURL(from: data),
                       copiedURLs.insert(fileURL.standardizedFileURL.path).inserted else {
                     continue
                 }
@@ -170,30 +196,28 @@ final class PasteboardCapturer: PasteboardCapturing {
 
     func capture(_ pasteboard: NSPasteboard) throws -> CaptureOutcome {
         let items = (pasteboard.pasteboardItems ?? []).map(NSPasteboardItemDataSource.init)
+        let hasFileURL = items.contains { item in
+            item.typeIdentifiers.contains(where: PasteboardFileRepresentationFilter.isFileURLType)
+        }
+        let activeScopedURLs: [URL]
+        if hasFileURL,
+           let urls = pasteboard.readObjects(
+               forClasses: [NSURL.self],
+               options: [.urlReadingFileURLsOnly: true]
+           ) as? [URL] {
+            activeScopedURLs = urls.filter { $0.startAccessingSecurityScopedResource() }
+        } else {
+            activeScopedURLs = []
+        }
+        defer {
+            for url in activeScopedURLs {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
         return try capture(changeCount: pasteboard.changeCount, items: items)
     }
 
     func discardFileSnapshots(for snapshotID: UUID) {
         try? fileStore.removeSnapshot(snapshotID)
-    }
-
-    private func isFileURLType(_ typeIdentifier: String) -> Bool {
-        guard let type = UTType(typeIdentifier) else {
-            return typeIdentifier == NSPasteboard.PasteboardType.fileURL.rawValue
-        }
-        return type.conforms(to: .fileURL)
-    }
-
-    private func materializedFileURL(from data: Data) -> URL? {
-        if let value = String(data: data, encoding: .utf8), let url = URL(string: value), url.isFileURL {
-            return url
-        }
-        if let propertyList = try? PropertyListSerialization.propertyList(from: data, format: nil),
-           let value = propertyList as? String,
-           let url = URL(string: value),
-           url.isFileURL {
-            return url
-        }
-        return nil
     }
 }

@@ -43,6 +43,28 @@ final class PastePreviewBuilder {
             return metadataPreview(for: snapshot)
         }
 
+        if let hash = imageHash(in: snapshot), !hasOnlyNonImageFiles(in: snapshot) {
+            return PastePreview(
+                id: snapshot.id,
+                title: localized("Image", "图像"),
+                detail: detail(for: snapshot),
+                content: .image(blobHash: hash)
+            )
+        }
+
+        let fileNames = try resolvedFileNames(in: snapshot)
+        if !fileNames.isEmpty {
+            return PastePreview(
+                id: snapshot.id,
+                title: localized(fileNames.count == 1 ? "File" : "Files", "文件"),
+                detail: detail(for: snapshot),
+                content: .files(
+                    names: Array(fileNames.prefix(3)),
+                    remainingCount: max(0, fileNames.count - 3)
+                )
+            )
+        }
+
         if let text = try plainText(in: snapshot) {
             return PastePreview(
                 id: snapshot.id,
@@ -59,33 +81,6 @@ final class PastePreviewBuilder {
                 content: .text(Self.bounded(text))
             )
         }
-        if let hash = imageHash(in: snapshot) {
-            return PastePreview(
-                id: snapshot.id,
-                title: localized("Image", "图像"),
-                detail: detail(for: snapshot),
-                content: .image(blobHash: hash)
-            )
-        }
-
-        let fileNames = snapshot.items
-            .flatMap(\.fileSnapshots)
-            .filter { $0.status == .copied }
-            .compactMap { reference -> String? in
-                guard let path = reference.relativePath else { return nil }
-                return URL(fileURLWithPath: path).lastPathComponent
-            }
-        if !fileNames.isEmpty {
-            return PastePreview(
-                id: snapshot.id,
-                title: localized(fileNames.count == 1 ? "File" : "Files", "文件"),
-                detail: detail(for: snapshot),
-                content: .files(
-                    names: Array(fileNames.prefix(3)),
-                    remainingCount: max(0, fileNames.count - 3)
-                )
-            )
-        }
         return metadataPreview(for: snapshot)
     }
 
@@ -94,23 +89,86 @@ final class PastePreviewBuilder {
             .flatMap(\.representations)
             .filter { $0.status == .stored }
             .map(\.typeIdentifier))
+        let hasFileURL = snapshot.items.contains(where: { !$0.fileSnapshots.isEmpty })
+            || storedTypes.contains(where: PasteboardFileRepresentationFilter.isFileURLType)
         let title: String
         let content: PastePreviewContent
-        if Self.plainTextTypes.contains(where: storedTypes.contains)
+        if !storedTypes.isDisjoint(with: Self.imageTypes) && !hasFileURL {
+            title = localized("Image", "图像")
+            content = .image(blobHash: "")
+        } else if hasFileURL {
+            title = localized("File", "文件")
+            content = .files(names: [], remainingCount: 0)
+        } else if Self.plainTextTypes.contains(where: storedTypes.contains)
             || Self.richTextTypes.contains(where: { storedTypes.contains($0.0) }) {
             title = localized("Text", "文本")
             content = .text("")
-        } else if !storedTypes.isDisjoint(with: Self.imageTypes) {
-            title = localized("Image", "图像")
-            content = .image(blobHash: "")
-        } else if snapshot.items.contains(where: { !$0.fileSnapshots.isEmpty }) {
-            title = localized("File", "文件")
-            content = .files(names: [], remainingCount: 0)
         } else {
             title = localized("Clipboard Data", "剪贴板数据")
             content = .metadata
         }
         return PastePreview(id: snapshot.id, title: title, detail: "", content: content)
+    }
+
+    private func resolvedFileNames(in snapshot: PasteboardSnapshot) throws -> [String] {
+        var names: [String] = []
+        for item in snapshot.items {
+            let copiedNames = item.fileSnapshots
+                .filter { $0.status == .copied }
+                .compactMap { reference -> String? in
+                    guard let path = reference.relativePath else { return nil }
+                    return URL(fileURLWithPath: path).lastPathComponent
+                }
+            if !copiedNames.isEmpty {
+                names.append(contentsOf: copiedNames)
+                continue
+            }
+            for representation in item.representations
+            where representation.status == .stored
+                && PasteboardFileRepresentationFilter.isFileURLType(representation.typeIdentifier) {
+                guard let hash = representation.blobHash else { continue }
+                let data = try blobReader.data(for: hash)
+                if let url = PasteboardFileRepresentationFilter.materializedFileURL(from: data),
+                   !url.lastPathComponent.isEmpty {
+                    names.append(url.lastPathComponent)
+                }
+            }
+        }
+        return names
+    }
+
+    private func hasOnlyNonImageFiles(in snapshot: PasteboardSnapshot) -> Bool {
+        var found = false
+        for item in snapshot.items {
+            var itemFound = false
+            for reference in item.fileSnapshots where reference.status == .copied {
+                guard let path = reference.relativePath else { continue }
+                found = true
+                itemFound = true
+                if !PasteboardFileRepresentationFilter.isNonImageFile(
+                    url: URL(fileURLWithPath: path),
+                    isDirectory: reference.isDirectory
+                ) {
+                    return false
+                }
+            }
+            if !itemFound {
+                for representation in item.representations
+                where representation.status == .stored
+                    && PasteboardFileRepresentationFilter.isFileURLType(representation.typeIdentifier) {
+                    guard let hash = representation.blobHash,
+                          let data = try? blobReader.data(for: hash),
+                          let url = PasteboardFileRepresentationFilter.materializedFileURL(from: data) else {
+                        continue
+                    }
+                    found = true
+                    if !PasteboardFileRepresentationFilter.isNonImageFile(url: url) {
+                        return false
+                    }
+                }
+            }
+        }
+        return found
     }
 
     private func plainText(in snapshot: PasteboardSnapshot) throws -> String? {

@@ -7,6 +7,7 @@ final class PasteboardMonitor {
     private let historyStore: HistoryStore
     private let transaction: RestorationTransaction
     private let intervalMilliseconds: Int
+    private let onLiveSnapshotRecorded: (UUID, Int) -> Void
     private let timerQueue = DispatchQueue(
         label: "com.veloop.pasteboard-timer",
         qos: .utility,
@@ -27,13 +28,15 @@ final class PasteboardMonitor {
         capturer: PasteboardCapturing,
         historyStore: HistoryStore,
         transaction: RestorationTransaction,
-        pollIntervalMilliseconds: Int
+        pollIntervalMilliseconds: Int,
+        onLiveSnapshotRecorded: @escaping (UUID, Int) -> Void = { _, _ in }
     ) {
         self.pasteboard = pasteboard
         self.capturer = capturer
         self.historyStore = historyStore
         self.transaction = transaction
         self.intervalMilliseconds = pollIntervalMilliseconds
+        self.onLiveSnapshotRecorded = onLiveSnapshotRecorded
         self.lastHandledChangeCount = pasteboard.changeCount
     }
 
@@ -103,7 +106,13 @@ final class PasteboardMonitor {
                     ) {
                         self.capturer.discardFileSnapshots(for: snapshot.id)
                     } else {
-                        try self.historyStore.add(snapshot)
+                        let mutation = try self.historyStore.add(snapshot)
+                        switch mutation {
+                        case let .inserted(recordedID), let .movedExisting(recordedID):
+                            self.onLiveSnapshotRecorded(recordedID, snapshot.changeCount)
+                        case .rejectedOversize:
+                            break
+                        }
                     }
                 } else if case .rejectedOversize = outcome {
                     try self.historyStore.garbageCollectUnreferencedBlobs()

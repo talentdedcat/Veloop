@@ -33,7 +33,16 @@ final class PasteboardRestorer {
             for itemSnapshot in snapshot.items {
                 let item = NSPasteboardItem()
                 var materializedRepresentations: [PasteboardRepresentation] = []
+                let (itemHasFileURL, allFileURLsAreNonImage) = try fileClassification(for: itemSnapshot)
+
                 for representation in itemSnapshot.representations where representation.status == .stored {
+                    if PasteboardFileRepresentationFilter.shouldOmitRepresentation(
+                        typeIdentifier: representation.typeIdentifier,
+                        itemHasFileURL: itemHasFileURL,
+                        allFileURLsAreNonImage: allFileURLsAreNonImage
+                    ) {
+                        continue
+                    }
                     guard let blobHash = representation.blobHash else {
                         throw PasteboardRestorerError.missingBlob("unidentified")
                     }
@@ -95,16 +104,57 @@ final class PasteboardRestorer {
         }
     }
 
+    private func fileClassification(
+        for itemSnapshot: PasteboardItemSnapshot
+    ) throws -> (hasFileURL: Bool, allNonImage: Bool) {
+        var urls: [(url: URL, isDirectory: Bool?)] = []
+        for reference in itemSnapshot.fileSnapshots {
+            if let restored = fileStore.restoredURL(for: reference) {
+                urls.append((restored, reference.isDirectory))
+            } else if let relativePath = reference.relativePath {
+                urls.append((URL(fileURLWithPath: relativePath), reference.isDirectory))
+            }
+        }
+        var hasFileURLRepresentation = false
+        for representation in itemSnapshot.representations
+        where representation.status == .stored
+            && PasteboardFileRepresentationFilter.isFileURLType(representation.typeIdentifier) {
+            hasFileURLRepresentation = true
+            guard let blobHash = representation.blobHash else { continue }
+            if let originalData = try? blobStore.data(for: blobHash),
+               let url = PasteboardFileRepresentationFilter.materializedFileURL(from: originalData) {
+                urls.append((url, nil))
+            }
+        }
+        let hasFileURL = hasFileURLRepresentation || !itemSnapshot.fileSnapshots.isEmpty
+        let allNonImage = !urls.isEmpty && urls.allSatisfy {
+            PasteboardFileRepresentationFilter.isNonImageFile(url: $0.url, isDirectory: $0.isDirectory)
+        }
+        return (hasFileURL, allNonImage)
+    }
+
     private func redirectedFileURLData(
         for typeIdentifier: String,
         originalData: Data,
         references: [FileSnapshotReference]
     ) -> Data {
-        guard let reference = references.first(where: { $0.originalTypeIdentifier == typeIdentifier }),
-              let url = fileStore.restoredURL(for: reference) else {
-            return originalData
+        if let reference = references.first(where: { $0.originalTypeIdentifier == typeIdentifier }),
+           let url = fileStore.restoredURL(for: reference) {
+            return Data(url.absoluteString.utf8)
         }
-        return Data(url.absoluteString.utf8)
+        if typeIdentifier == PasteboardFileRepresentationFilter.qtURIListType,
+           !originalData.isEmpty {
+            let restoredURLs = references.compactMap { fileStore.restoredURL(for: $0) }
+            if !restoredURLs.isEmpty {
+                let uriList = restoredURLs.map(\.absoluteString).joined(separator: "\r\n") + "\r\n"
+                return Data(uriList.utf8)
+            }
+        }
+        if PasteboardFileRepresentationFilter.isFileURLType(typeIdentifier),
+           let resolved = PasteboardFileRepresentationFilter.materializedFileURL(from: originalData) {
+            return Data(resolved.absoluteString.utf8)
+        }
+        return originalData
     }
 
     private func postWriteContentHash(
@@ -112,6 +162,9 @@ final class PasteboardRestorer {
         fileSnapshotsByItemIndex: [Int: [FileSnapshotReference]]
     ) -> String {
         let items = (pasteboard.pasteboardItems ?? []).enumerated().map { index, item in
+            let itemHasFileURL = item.types.contains {
+                PasteboardFileRepresentationFilter.isFileURLType($0.rawValue)
+            }
             let representations = item.types.map { type in
                 let data = item.data(forType: type)
                 return PasteboardRepresentation(
@@ -125,7 +178,7 @@ final class PasteboardRestorer {
             return PasteboardItemSnapshot(
                 index: index,
                 representations: representations,
-                fileSnapshots: fileSnapshotsByItemIndex[index, default: []]
+                fileSnapshots: itemHasFileURL ? fileSnapshotsByItemIndex[index, default: []] : []
             )
         }
         return ContentHash.snapshot(items: items)
